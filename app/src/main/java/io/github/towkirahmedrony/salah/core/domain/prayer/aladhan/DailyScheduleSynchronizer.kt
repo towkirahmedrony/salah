@@ -237,7 +237,9 @@ class DailyScheduleSynchronizer(
         val result = comparison.compare(local, localBoundaries, remote, remoteBoundaries)
 
         if (result.matches) {
-            recordOutcome(DailySyncOutcome.LOCAL_MATCHED, null)
+            // A match is a successful synchronisation too: the API was checked and agreed, so the
+            // last-success date moves even though no override is stored.
+            markSuccess(request, configurationId, DailySyncOutcome.LOCAL_MATCHED)
             logger.info(
                 SalahDiagnosticEvents.PRAYER_SCHEDULE_SYNC_LOCAL_MATCHED,
                 mapOf("date" to today.toString(), "compared" to result.comparedFields),
