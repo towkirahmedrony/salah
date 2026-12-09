@@ -12,8 +12,12 @@ import io.github.towkirahmedrony.salah.core.domain.prayerconfig.sync.PrayerConfi
 import io.github.towkirahmedrony.salah.core.domain.prayerconfig.sync.PrayerConfigSynchronizer
 import io.github.towkirahmedrony.salah.core.domain.prayer.PrayerScheduleRequest
 import io.github.towkirahmedrony.salah.core.domain.prayer.PrayerScheduleState
+import io.github.towkirahmedrony.salah.core.domain.prayer.aladhan.DailyScheduleSynchronizer
+import io.github.towkirahmedrony.salah.core.domain.prayer.aladhan.DailySyncTrigger
 import io.github.towkirahmedrony.salah.core.domain.repository.BangladeshAreaCatalog
+import io.github.towkirahmedrony.salah.core.domain.repository.LocationRepository
 import io.github.towkirahmedrony.salah.core.domain.repository.PrayerScheduleRepository
+import io.github.towkirahmedrony.salah.core.domain.repository.UserPreferencesRepository
 import io.github.towkirahmedrony.salah.core.domain.startup.StartupSnapshot
 import io.github.towkirahmedrony.salah.core.model.LocationInfo
 import io.github.towkirahmedrony.salah.data.notification.AndroidNotificationChannels
@@ -122,6 +126,14 @@ class SalahApplication : Application() {
                 StartupTrace.mark("prayer_config_applied")
             }
 
+            // Today's complete schedule from AlAdhan. It runs after the effective calculation
+            // profile is applied and before the reconciliation, so the reminders are planned from
+            // the same times the screens will show. One attempt per local day and configuration is
+            // recorded before the request; an offline device, a failure or a refused response all
+            // leave the already-calculated local schedule in force. It is awaitable here only
+            // because this whole phase is already off the first-frame path.
+            synchronizePrayerSchedule(koin)
+
             val coordinator = runCatching { koin.get<PrayerNotificationCoordinator>() }.getOrNull()
             if (coordinator != null) {
                 StartupTrace.mark("reconcile_start")
@@ -148,6 +160,32 @@ class SalahApplication : Application() {
                 StartupTrace.mark("dataset_sync_done")
             }
         }
+    }
+
+    /**
+     * Runs the once-per-day AlAdhan synchronisation for the stored location and effective profile.
+     *
+     * Non-fatal throughout: no location, no configuration, a missing provider or a failed request all
+     * simply leave the local schedule in force, which is the permanent offline floor.
+     */
+    private suspend fun synchronizePrayerSchedule(koin: Koin) {
+        val synchronizer = runCatching { koin.get<DailyScheduleSynchronizer>() }.getOrNull() ?: return
+        val location = runCatching { koin.get<LocationRepository>().location.first() }.getOrNull() ?: return
+        val settings = runCatching { koin.get<UserPreferencesRepository>().prayerSettings.first() }
+            .getOrNull() ?: return
+        val clock = runCatching { koin.get<Clock>() }.getOrNull() ?: return
+
+        val request = PrayerScheduleRequest(
+            date = ZonedDateTime.ofInstant(clock.instant(), location.zoneId).toLocalDate(),
+            location = location,
+            profile = settings.toProfile(),
+        )
+
+        StartupTrace.mark("prayer_schedule_sync_start")
+        withContext(Dispatchers.IO) {
+            runCatching { synchronizer.synchronize(DailySyncTrigger.APP_START, request) }
+        }
+        StartupTrace.mark("prayer_schedule_sync_done")
     }
 
     /**

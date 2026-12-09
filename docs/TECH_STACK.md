@@ -158,11 +158,15 @@ maintained Android library implements for Bangladesh's 2019 rules; so it is impl
 its algorithmic source, its supported range and its one documented ambiguity stated in code and in
 `docs/CALENDAR_SYSTEM.md` §4.4.
 
-### 3.9 No networking stack yet
+### 3.9 No general HTTP client; one minimal transport
 
-No HTTP client (Retrofit or Ktor) is declared. The first phase performs no network call at all,
-and offline-first means local state is the read source. A client is introduced with the first
-remote provider, together with its validation and caching rules.
+No HTTP client library (Retrofit, OkHttp, Ktor or kotlinx.serialization) is declared. Every remote
+read — the optional Supabase publication checks and the daily AlAdhan timings request — goes through
+the one small `HttpTransport` (`java.net.HttpURLConnection`, explicit timeouts, a body-size ceiling,
+no redirects, no response cache), and response bodies are read by the app's own total JSON reader.
+That keeps the remote surface reviewable and testable with a fake transport, with no dependency and
+no annotation processor. The AlAdhan path, its validation and its cache are documented in
+`docs/PRAYER_TIME_SYNC.md`.
 
 ### 3.10 Prayer calculation engine: Adhan Kotlin, pinned to `0.0.5`
 

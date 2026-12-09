@@ -292,4 +292,35 @@ object SalahDiagnosticEvents {
 
     /** The user reset a calculation override back to the applicable default. */
     const val PRAYER_CONFIG_OVERRIDE_RESET = "prayer_config_override_reset"
+
+    // AlAdhan daily schedule synchronisation --------------------------------
+    // Events record the trigger, the date, outcome codes and counts. Never a coordinate: the
+    // configuration fingerprint contains the user's position and is deliberately not logged.
+
+    /** A synchronisation attempt began, with the trigger that started it. */
+    const val PRAYER_SCHEDULE_SYNC_STARTED = "prayer_schedule_sync_started"
+
+    /** Today's attempt was already recorded for this configuration, so nothing was requested. */
+    const val PRAYER_SCHEDULE_SYNC_ALREADY_ATTEMPTED = "prayer_schedule_sync_already_attempted"
+
+    /** The validated API schedule differed and became the active override. */
+    const val PRAYER_SCHEDULE_SYNC_ADOPTED = "prayer_schedule_sync_adopted"
+
+    /** The API schedule matched the local calculation, so local calculation stayed active. */
+    const val PRAYER_SCHEDULE_SYNC_LOCAL_MATCHED = "prayer_schedule_sync_local_matched"
+
+    /** The response arrived but was refused, with the rejection code. */
+    const val PRAYER_SCHEDULE_SYNC_REJECTED = "prayer_schedule_sync_rejected"
+
+    /** A request or a prerequisite failed. The active schedule is unchanged. */
+    const val PRAYER_SCHEDULE_SYNC_FAILED = "prayer_schedule_sync_failed"
+
+    /** The device was clearly offline, so no request was sent and no attempt was recorded. */
+    const val PRAYER_SCHEDULE_SYNC_OFFLINE = "prayer_schedule_sync_offline"
+
+    /** A cached schedule for another date or configuration was removed before the request. */
+    const val PRAYER_SCHEDULE_SYNC_CACHE_INVALIDATED = "prayer_schedule_sync_cache_invalidated"
+
+    /** The cached schedule could not be read, so local calculation answered. */
+    const val PRAYER_SCHEDULE_CACHE_UNAVAILABLE = "prayer_schedule_cache_unavailable"
 }

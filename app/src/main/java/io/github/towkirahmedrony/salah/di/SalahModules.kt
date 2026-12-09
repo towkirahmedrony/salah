@@ -26,6 +26,14 @@ import io.github.towkirahmedrony.salah.core.domain.notification.PrayerNotificati
 import io.github.towkirahmedrony.salah.core.domain.notification.PrayerNotificationPresenter
 import io.github.towkirahmedrony.salah.core.domain.notification.PrayerNotificationScheduler
 import io.github.towkirahmedrony.salah.core.domain.prayer.PrayerTimesProvider
+import io.github.towkirahmedrony.salah.core.domain.prayer.aladhan.AlAdhanRemoteDataSource
+import io.github.towkirahmedrony.salah.core.domain.prayer.aladhan.AlAdhanResponseParser
+import io.github.towkirahmedrony.salah.core.domain.prayer.aladhan.AlAdhanScheduleFactory
+import io.github.towkirahmedrony.salah.core.domain.prayer.aladhan.DailyScheduleSynchronizer
+import io.github.towkirahmedrony.salah.core.domain.prayer.aladhan.DailySyncStateStore
+import io.github.towkirahmedrony.salah.core.domain.prayer.aladhan.PrayerScheduleCache
+import io.github.towkirahmedrony.salah.core.domain.prayer.aladhan.PrayerScheduleComparison
+import io.github.towkirahmedrony.salah.core.domain.prayer.aladhan.ScheduleBoundaryCalculator
 import io.github.towkirahmedrony.salah.core.domain.prohibited.ConfiguredProhibitedRuleSet
 import io.github.towkirahmedrony.salah.core.domain.prohibited.ProhibitedPeriodCalculator
 import io.github.towkirahmedrony.salah.core.domain.prohibited.ProhibitedPeriodStatusResolver
@@ -105,6 +113,9 @@ import io.github.towkirahmedrony.salah.data.preferences.DataStoreUserPreferences
 import io.github.towkirahmedrony.salah.data.preferences.salahPreferencesDataStore
 import io.github.towkirahmedrony.salah.data.prayer.AdhanPrayerTimesProvider
 import io.github.towkirahmedrony.salah.data.prayer.ProviderBackedPrayerScheduleRepository
+import io.github.towkirahmedrony.salah.data.prayer.SynchronizedPrayerScheduleRepository
+import io.github.towkirahmedrony.salah.data.prayer.aladhan.HttpAlAdhanRemoteDataSource
+import io.github.towkirahmedrony.salah.data.prayer.cache.DataStorePrayerScheduleStore
 import io.github.towkirahmedrony.salah.core.domain.widget.PrayerWidgetStateResolver
 import io.github.towkirahmedrony.salah.widget.PrayerWidgetRefreshScheduler
 import io.github.towkirahmedrony.salah.widget.PrayerWidgetUpdater
@@ -530,10 +541,66 @@ val salahModules = module {
     // Prayer data -------------------------------------------------------------
     // The local astronomical engine. Offline, no account, no permission.
     single<PrayerTimesProvider> { AdhanPrayerTimesProvider(clock = get()) }
-    single<PrayerScheduleRepository> {
+    // The local, in-memory schedule cache, keyed by the full request. It is wrapped by the unified
+    // repository below and remains the permanent offline source.
+    single {
         ProviderBackedPrayerScheduleRepository(
             provider = get(),
             clock = get(),
+        )
+    }
+
+    // AlAdhan daily schedule synchronisation --------------------------------
+    // AlAdhan is the only remote prayer-time provider. No key and no account are involved, and the
+    // endpoint is built from the user's own coordinates and calculation settings. The response is
+    // validated before it can become a schedule, and only a schedule that differs from the local
+    // calculation is stored as an override; a matching one leaves local calculation in force.
+    // See docs/PRAYER_TIME_SYNC.md.
+    single { AlAdhanResponseParser() }
+    single<AlAdhanRemoteDataSource> {
+        HttpAlAdhanRemoteDataSource(
+            // The app's existing minimal HTTP transport: no second networking client.
+            transport = get(),
+            parser = get(),
+        )
+    }
+    single { AlAdhanScheduleFactory(clock = get()) }
+    // Materialises the complete derived day — prohibited windows, night boundaries, Duha/Ishraq,
+    // Awwabin and Tahajjud — with the same calculators and rule set the screens use, so a cached
+    // schedule and a freshly calculated one can never describe different boundaries.
+    single {
+        ScheduleBoundaryCalculator(
+            ruleSet = get<ProhibitedRuleBook>().activeRuleSet() ?: ConfiguredProhibitedRuleSet.DEFAULT,
+        )
+    }
+    single { PrayerScheduleComparison() }
+    // One persistent store, seen through both ports: the cached complete schedule and the daily
+    // attempt record live in the app's single DataStore, under two separate keys.
+    single { DataStorePrayerScheduleStore(dataStore = get(), logger = get()) }
+    single<PrayerScheduleCache> { get<DataStorePrayerScheduleStore>() }
+    single<DailySyncStateStore> { get<DataStorePrayerScheduleStore>() }
+    single {
+        DailyScheduleSynchronizer(
+            source = get(),
+            cache = get(),
+            syncState = get(),
+            localProvider = get(),
+            scheduleFactory = get(),
+            boundaries = get(),
+            comparison = get(),
+            networkStatus = get(),
+            logger = get(),
+            clock = get(),
+        )
+    }
+    // The one schedule source every screen, widget and reminder reads: a validated API schedule for
+    // the exact request when one exists, otherwise the local engine. It observes the cache, so a
+    // synchronisation that stores an override reaches every dependent flow without a refresh.
+    single<PrayerScheduleRepository> {
+        SynchronizedPrayerScheduleRepository(
+            local = get<ProviderBackedPrayerScheduleRepository>(),
+            cache = get(),
+            logger = get(),
         )
     }
     // Prohibited prayer windows. The rule book carries the application's own documented policy,

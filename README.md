@@ -5,10 +5,10 @@ tooling and Islamic utilities designed to keep working without an internet conne
 without an account.
 
 > **Current status:** the project foundation, the **local prayer-time calculation engine**,
-> **prayer notifications**, the **Qibla compass**, the **calendar system** (Gregorian, Bangladesh
-> Bangla, Hijri, and a Ramadan calendar with Sehri/Iftar times and reminders) and the **remote
-> publication path** — an optional, revisioned Supabase dataset and prayer-configuration sync — are
-> implemented and covered by tests. The remote path is deliberately optional: it is unit-tested
+> **AlAdhan daily schedule synchronisation**, **prayer notifications**, the **Qibla compass**, the
+> **calendar system** (Gregorian, Bangladesh Bangla, Hijri, and a Ramadan calendar with
+> Sehri/Iftar times and reminders) and the **remote publication path** — an optional, revisioned
+> Supabase dataset and prayer-configuration sync — are implemented and covered by tests. The remote path is deliberately optional: it is unit-tested
 > against fakes and is **not** yet verified against a live Supabase project, and every feature keeps
 > working offline without it. Several long-term features described below are *planned*. This README
 > states exactly which is which, and the app itself labels unimplemented sections as “Not implemented
@@ -23,6 +23,7 @@ without an account.
 | Project foundation (Gradle 9.8.1, AGP 9.3.3, Kotlin 2.4.21, Material 3, Koin) | Implemented |
 | Design system: emerald/ivory light + dark themes, typography, custom glyphs | Implemented |
 | **Prayer calculation** — local Adhan engine: five prayers plus true sunrise, solar noon and sunset; calculation method, Asr method, high-latitude rule and per-prayer minute adjustments | **Implemented, offline, without permissions** |
+| **AlAdhan daily schedule synchronisation** — the complete day (five prayers, sunrise/sunset, prohibited windows, Islamic midnight, last third, Ishraq/Duha, Awwabin, Tahajjud) compared with AlAdhan's published timings and, when they differ, served from a validated DataStore cache; one request per day per configuration, with the local engine as the permanent offline floor. See [`docs/PRAYER_TIME_SYNC.md`](docs/PRAYER_TIME_SYNC.md) | **Implemented, unit-tested; not yet verified against the live API on a device** |
 | Prayer settings screen (method, Asr, high-latitude rule, time format, manual adjustments) | Implemented, persisted locally |
 | Manual location (validated coordinates + IANA zone), stored on device | Implemented |
 | Next prayer + countdown resolved from the real schedule | Implemented |
@@ -64,7 +65,7 @@ without an account.
 | A moon-sighting or authority-confirmed Hijri date, and an integrated authority Sehri/Iftar timetable | **Not implemented** — so no date or time is ever labelled as confirmed |
 | Zakat on agricultural produce, livestock, minerals, shares, provident funds or property held for resale; the Maliki and Hanbali zakat treatments | Deliberately out of scope — each has its own rate or trigger, recorded in `docs/ZAKAT_METHODOLOGY.md` §4.6 and §9 |
 | Quran, widgets, Room | Not implemented |
-| Any network use beyond the two optional publication checks | **Not implemented** — no analytics, sync, account or content request exists |
+| Any network use beyond the daily AlAdhan check and the two optional publication checks | **Not implemented** — no analytics, account or content request exists |
 
 ## Why it looks the way it does
 
@@ -149,7 +150,7 @@ requires an actual comparison for the same location and date, which has not been
 | Sensors | `SensorManager` — rotation vector, geomagnetic rotation vector, or accelerometer + magnetometer; 10 Hz sampling; no foreground service |
 | Location | `LocationManagerCompat.getCurrentLocation` — one-shot and cancellable, no Play Services dependency |
 | Declination | `GeomagneticField` — the platform's World Magnetic Model, on device |
-| Permissions | `INTERNET` (only for the two optional publication checks), `ACCESS_NETWORK_STATE` (a one-shot "clearly offline?" check before a sync attempt — no continuous observer), `POST_NOTIFICATIONS`, `RECEIVE_BOOT_COMPLETED`, `SCHEDULE_EXACT_ALARM`, `VIBRATE`, `ACCESS_COARSE_LOCATION`, `ACCESS_FINE_LOCATION` — no background location |
+| Permissions | `INTERNET` (the daily AlAdhan timings check and the two optional publication checks), `ACCESS_NETWORK_STATE` (a one-shot "clearly offline?" check before a sync attempt — no continuous observer), `POST_NOTIFICATIONS`, `RECEIVE_BOOT_COMPLETED`, `SCHEDULE_EXACT_ALARM`, `VIBRATE`, `ACCESS_COARSE_LOCATION`, `ACCESS_FINE_LOCATION` — no background location |
 | Tests | JUnit 4 + kotlinx-coroutines-test |
 
 Full version list, official references and compatibility decisions: [`docs/TECH_STACK.md`](docs/TECH_STACK.md).
@@ -163,7 +164,9 @@ The calculation engine and its pinned version are explained in
 2. Prayer times are computed on the device. An optional published prayer configuration and an
    optional published location dataset are *inputs* that are validated and cached locally; neither is
    ever on the path to calculating or showing a time, and a missing URL, key, connection or valid
-   response simply leaves the bundled configuration in force.
+   response simply leaves the bundled configuration in force. A validated AlAdhan schedule for the
+   exact date, place and settings is the one stored *output* that may be preferred over local
+   calculation; without it, and whenever a request fails, the device's own calculation answers.
 3. Provider failures become visible states with a retry action; they never crash the app.
 4. A cached schedule is served only for the exact date, location and calculation profile it was
    produced with, so it can never appear current after the user changes location or settings.
@@ -172,9 +175,9 @@ The calculation engine and its pinned version are explained in
 6. Preferences, the manual location and the notification settings live on the device; no account
    is required.
 7. Notifications are scheduled, delivered and recovered after a reboot **without any network
-   access**. The app holds `INTERNET` for exactly one purpose — the optional, default-off dataset and
-   prayer-configuration checks — and opens no connection for anything else; the reminder subsystem
-   itself reads only calculated times and local preferences.
+   access**. The app opens a connection for exactly three optional reads — the daily AlAdhan timings
+   check and the two publication checks — and for nothing else; the reminder subsystem itself reads
+   only the stored schedule (API-validated or calculated) and local preferences.
 8. The Qibla bearing is computed locally from a locally stored position, and magnetic declination
    is evaluated on device from the platform's own geomagnetic model. Automatic location uses the
    device's own provider, and manual coordinates work with neither network nor permission.
@@ -213,6 +216,7 @@ The calculation engine and its pinned version are explained in
 ├── docs/CALENDAR_SYSTEM.md                    Gregorian, Bangladesh Bangla, Hijri, Ramadan, Sehri/Iftar
 ├── docs/LOCATION_SYSTEM.md                    setup flow, GPS/manual selection, country policy, dataset, limits
 ├── docs/PRAYER_CALCULATION.md                 engine, methods, zones, limits, prohibited windows
+├── docs/PRAYER_TIME_SYNC.md                   AlAdhan daily schedule sync: endpoint, mapping, cache, policy, limits
 ├── docs/PRAYER_CONFIGURATION.md               remote calculation settings: schema, revision rules, precedence, offline fallback
 ├── docs/PRAYER_NOTIFICATIONS.md               scheduler, permissions, channels, Azan, limitations
 ├── docs/DATABASE-SCHEMA.md                    the Supabase tables, views and policies (dataset + prayer config)
@@ -275,6 +279,9 @@ so the Release, filename and `versionName` agree. See `docs/TECH_STACK.md` §3.1
 
 - Prayer times are calculated locally but have **not** been compared against any published
   authority timetable; no such comparison is claimed.
+- **The AlAdhan path is unit-tested, not device-verified.** The endpoint, parser, cache and policy are
+  covered by tests against fakes; no live request has been compared with a device's calculated
+  schedule in this repository. One request per day is allowed, so tomorrow's schedule stays local.
 - **The Hijri date and the Ramadan window are estimates.** Umm al-Qura is not the calendar
   Bangladesh's religious authorities announce Ramadan and the Eids with, so Salah labels both as
   estimates everywhere and never as confirmed. Local moon sighting may move an observance by a day;
@@ -315,8 +322,9 @@ so the Release, filename and `versionName` agree. See `docs/TECH_STACK.md` §3.1
 4. **On-device verification** — work through the notification and Qibla checklists on real hardware
    and record the results, including device-specific Doze, battery and magnetometer behaviour.
 5. **Remote providers and caching** — the optional Supabase publication path (location dataset and
-   prayer configuration) ships in Phases 2–3; still open is a live-verified deployment, and, if ever
-   wanted, an AlAdhan timetable provider behind the existing provider seam.
+   prayer configuration) ships in Phases 2–3, and the daily AlAdhan schedule check is implemented
+   behind the existing provider seam ([`docs/PRAYER_TIME_SYNC.md`](docs/PRAYER_TIME_SYNC.md)); still
+   open is a live-verified Supabase deployment and a device-verified comparison with AlAdhan.
 6. **Quran and content modules.**
 
 ## Contributing

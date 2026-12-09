@@ -416,14 +416,15 @@ interface PrayerTimesProvider {
 `CONFIGURED`. It produces the five prayers and the true solar events, converts every value into the
 prayer location's zone, and reports polar cases as `Unavailable` rather than guessing.
 
-Planned implementations, each independent of the Home screen:
+Implementations, each independent of the Home screen:
 
-| Provider | Source kind | Entry criteria |
+| Provider | Source kind | Status |
 |---|---|---|
-| AlAdhan API | `REMOTE_API` | Response validation, local caching, error/latency handling, documented licence terms |
-| User-imported mosque timetable | `USER_ENTERED_TIMETABLE` | Import format defined; validation before storage |
+| Local Adhan calculation (`AdhanPrayerTimesProvider`) | `LOCAL_CALCULATION` | Implemented; the permanent offline floor |
+| AlAdhan daily timings (`HttpAlAdhanRemoteDataSource`) | `REMOTE_API` | Implemented behind `SynchronizedPrayerScheduleRepository`: one validated request per day per configuration, cached in DataStore, used only when it differs. See `docs/PRAYER_TIME_SYNC.md` |
+| User-imported mosque timetable | `USER_ENTERED_TIMETABLE` | Planned: import format defined; validation before storage |
 
-Only one provider is bound at a time in `di/SalahModules.kt`; the UI never learns which one it is.
+`SynchronizedPrayerScheduleRepository` is the only `PrayerScheduleRepository` binding; the UI never learns which source answered.
 
 ## 7. State handling
 

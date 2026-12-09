@@ -336,3 +336,11 @@ configured default and not a reviewed ruling. A published remote configuration r
 the same offsets must be set in the published global profile or the bundled ones stop applying for users who
 have synced it. `PrayerSettings.DEFAULT` is deliberately left without adjustments (see the KDoc on
 `BundledPrayerDefaults`). Iftar equals Maghrib, so it moves with the Maghrib offset.
+
+## Remote AlAdhan override
+
+The local engine remains the source of every schedule. A daily, optional AlAdhan check can replace the
+*day's* answers with the provider's validated times when the two complete schedules differ; the override is
+stored in DataStore and read by the unified repository, and it never rewrites the calculation settings. If no
+request succeeds, or the schedules match, this engine is what every screen, widget and reminder uses. See
+`docs/PRAYER_TIME_SYNC.md`.

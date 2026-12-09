@@ -12,8 +12,16 @@ import androidx.lifecycle.lifecycleScope
 import io.github.towkirahmedrony.salah.core.domain.dataset.sync.DatasetSyncTrigger
 import io.github.towkirahmedrony.salah.core.domain.dataset.sync.DatasetSynchronizer
 import io.github.towkirahmedrony.salah.core.domain.location.LocationSetupState
+import io.github.towkirahmedrony.salah.core.domain.notification.PrayerNotificationCoordinator
+import io.github.towkirahmedrony.salah.core.domain.notification.ReconcileReason
+import io.github.towkirahmedrony.salah.core.domain.prayer.PrayerScheduleRequest
+import io.github.towkirahmedrony.salah.core.domain.prayer.aladhan.DailyScheduleSynchronizer
+import io.github.towkirahmedrony.salah.core.domain.prayer.aladhan.DailySyncResult
+import io.github.towkirahmedrony.salah.core.domain.prayer.aladhan.DailySyncTrigger
 import io.github.towkirahmedrony.salah.core.domain.prayerconfig.sync.PrayerConfigSyncTrigger
 import io.github.towkirahmedrony.salah.core.domain.prayerconfig.sync.PrayerConfigSynchronizer
+import io.github.towkirahmedrony.salah.core.domain.repository.LocationRepository
+import io.github.towkirahmedrony.salah.core.domain.repository.UserPreferencesRepository
 import io.github.towkirahmedrony.salah.feature.app.AppViewModel
 import io.github.towkirahmedrony.salah.navigation.SalahApp
 import io.github.towkirahmedrony.salah.navigation.SalahDestination
@@ -22,6 +30,8 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import org.koin.androidx.viewmodel.ext.android.viewModel
 import org.koin.core.context.GlobalContext
+import java.time.Clock
+import java.time.ZonedDateTime
 
 /** Single-activity host for the Compose UI. */
 class MainActivity : ComponentActivity() {
@@ -109,6 +119,44 @@ class MainActivity : ComponentActivity() {
             StartupTrace.mark(
                 if (setup is LocationSetupState.Complete) "gate_complete" else "gate_requires_setup",
             )
+        }
+    }
+
+    /**
+     * The foreground trigger for the daily AlAdhan synchronisation.
+     *
+     * `onStart` covers both a cold start and a return from the background, which are the two moments
+     * the policy names. The synchroniser's own attempt record makes a second call on the same day and
+     * configuration a no-op — the app-start path may already have run — so this cannot cause a second
+     * request. Everything is off the main thread and non-blocking; the screen never waits for it.
+     *
+     * When a validated API schedule is adopted, the times the reminders and the widget were planned
+     * from have changed, so the one reconciliation entry point is invoked with the schedule they now
+     * belong to. That also re-renders the home-screen widget.
+     */
+    override fun onStart() {
+        super.onStart()
+        lifecycleScope.launch(Dispatchers.IO) {
+            runCatching {
+                val koin = GlobalContext.get()
+                val location = koin.get<LocationRepository>().location.first()
+                    ?: return@runCatching
+                val settings = koin.get<UserPreferencesRepository>().prayerSettings.first()
+                val clock = koin.get<Clock>()
+                val request = PrayerScheduleRequest(
+                    date = ZonedDateTime.ofInstant(clock.instant(), location.zoneId).toLocalDate(),
+                    location = location,
+                    profile = settings.toProfile(),
+                )
+
+                val result = koin.get<DailyScheduleSynchronizer>()
+                    .synchronize(DailySyncTrigger.FOREGROUND, request)
+
+                if (result is DailySyncResult.Adopted) {
+                    koin.get<PrayerNotificationCoordinator>()
+                        .reconcile(ReconcileReason.EXPLICIT)
+                }
+            }
         }
     }
 
