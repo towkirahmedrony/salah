@@ -100,8 +100,8 @@ android {
         // Single source of truth for the app version. Bump versionCode (monotonic)
         // and versionName (semver) here, then tag the release as "v<versionName>"
         // (e.g. v0.1.0) so the GitHub Release and APK filename match this value.
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = 2
+        versionName = "0.1.1"
 
         // Optional Geoapify key (see `geoapifyApiKey` above). `""` means not configured: the
         // app must no-op instead of crashing when the feature needs a network call.
@@ -110,6 +110,19 @@ android {
             "GEOAPIFY_API_KEY",
             "\"${geoapifyApiKey.replace("\\", "\\\\").replace("\"", "\\\"")}\"",
         )
+    }
+
+    // Ship one APK per supported phone architecture instead of bundling every MapLibre
+    // native library in one file. A universal build was ~52 MB because it carried all
+    // four ABIs; the arm64 split is ~16 MB and the 32-bit ARM split ~12 MB. x86/x86_64
+    // (emulators/Intel) are deliberately excluded. No universal APK is produced.
+    splits {
+        abi {
+            isEnable = true
+            reset()
+            include("arm64-v8a", "armeabi-v7a")
+            isUniversalApk = false
+        }
     }
 
     signingConfigs {

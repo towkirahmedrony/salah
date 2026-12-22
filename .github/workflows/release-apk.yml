@@ -121,7 +121,6 @@ jobs:
           fi
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
           echo "gradle_version=$GRADLE_VERSION" >> "$GITHUB_OUTPUT"
-          echo "apk_filename=Salah-${VERSION}-release.apk" >> "$GITHUB_OUTPUT"
           echo "Release version: $VERSION (versionName $GRADLE_VERSION)"
 
       - name: Run unit tests
@@ -178,62 +177,73 @@ jobs:
           fi
           ./gradlew --no-daemon assembleRelease --stacktrace --console=plain
 
-      - name: Verify, rename and checksum the signed APK
+      - name: Verify, rename and checksum the signed APKs
         id: apk
         env:
           VERSION: ${{ steps.version.outputs.version }}
-          APK_FILENAME: ${{ steps.version.outputs.apk_filename }}
         run: |
           set -euo pipefail
-          SRC="app/build/outputs/apk/release/app-release.apk"
-          if [ ! -f "$SRC" ]; then
-            echo "Expected APK not found: $SRC" >&2
-            echo "Available outputs:" >&2
-            find app/build/outputs -type f >&2 || true
-            exit 1
-          fi
-          SIZE="$(wc -c < "$SRC")"
-          echo "APK: $SRC ($SIZE bytes)"
-          if [ "$SIZE" -le 0 ]; then
-            echo "APK is empty" >&2
-            exit 1
-          fi
+          OUT_DIR="app/build/outputs/apk/release"
           APKSIGNER="$ANDROID_HOME/build-tools/37.0.0/apksigner"
           if [ ! -x "$APKSIGNER" ]; then
             echo "apksigner not found at $APKSIGNER" >&2
             exit 1
           fi
-          "$APKSIGNER" verify --verbose --print-certs "$SRC"
-          FINAL_APK="$APK_FILENAME"
-          mv "$SRC" "$FINAL_APK"
-          "$APKSIGNER" verify --verbose "$FINAL_APK"
           AAPT2="$ANDROID_HOME/build-tools/37.0.0/aapt2"
           AAPT="$ANDROID_HOME/build-tools/37.0.0/aapt"
-          if [ -x "$AAPT2" ]; then
-            "$AAPT2" dump badging "$FINAL_APK" | grep -E "^package=|^sdkVersion:|^targetSdkVersion:" || true
-            BADGING="$("$AAPT2" dump badging "$FINAL_APK" | grep "^package=" || true)"
-          elif [ -x "$AAPT" ]; then
-            "$AAPT" dump badging "$FINAL_APK" | grep -E "package=|sdkVersion|targetSdkVersion" || true
-            BADGING="$("$AAPT" dump badging "$FINAL_APK" | grep "package=" || true)"
-          else
-            echo "Neither aapt2 nor aapt found under build-tools/37.0.0" >&2
-            BADGING=""
-          fi
-          if [ -n "$BADGING" ] && ! printf '%s' "$BADGING" | grep -q "io.github.towkirahmedrony.salah"; then
-            echo "APK package does not match expected applicationId io.github.towkirahmedrony.salah:" >&2
-            echo "$BADGING" >&2
-            exit 1
-          fi
-          sha256sum "$FINAL_APK" > "$FINAL_APK.sha256"
-          echo "Renamed to $FINAL_APK"
-          cat "$FINAL_APK.sha256"
-          echo "final_apk=$FINAL_APK" >> "$GITHUB_OUTPUT"
+          for ABI in arm64-v8a armeabi-v7a; do
+            SRC="$OUT_DIR/app-${ABI}-release.apk"
+            if [ ! -f "$SRC" ]; then
+              echo "Expected APK not found: $SRC" >&2
+              echo "Available outputs:" >&2
+              find app/build/outputs -type f >&2 || true
+              exit 1
+            fi
+            SIZE="$(wc -c < "$SRC")"
+            echo "APK ($ABI): $SRC ($SIZE bytes)"
+            if [ "$SIZE" -le 0 ]; then
+              echo "APK is empty: $SRC" >&2
+              exit 1
+            fi
+            "$APKSIGNER" verify --verbose --print-certs "$SRC"
+            # The split must carry only its own native libraries.
+            LIBS="$(unzip -Z1 "$SRC" 'lib/*' | cut -d/ -f2 | sort -u)"
+            if [ "$LIBS" != "$ABI" ]; then
+              echo "APK $SRC has unexpected native ABIs: $LIBS" >&2
+              exit 1
+            fi
+            FINAL_APK="Salah-${VERSION}-${ABI}-release.apk"
+            mv "$SRC" "$FINAL_APK"
+            "$APKSIGNER" verify --verbose "$FINAL_APK"
+            if [ -x "$AAPT2" ]; then
+              "$AAPT2" dump badging "$FINAL_APK" | grep -E "^package=|^sdkVersion:|^targetSdkVersion:|^native-code:" || true
+              BADGING="$("$AAPT2" dump badging "$FINAL_APK" | grep "^package=" || true)"
+            elif [ -x "$AAPT" ]; then
+              "$AAPT" dump badging "$FINAL_APK" | grep -E "package=|sdkVersion|targetSdkVersion" || true
+              BADGING="$("$AAPT" dump badging "$FINAL_APK" | grep "package=" || true)"
+            else
+              echo "Neither aapt2 nor aapt found under build-tools/37.0.0" >&2
+              BADGING=""
+            fi
+            if [ -n "$BADGING" ] && ! printf '%s' "$BADGING" | grep -q "io.github.towkirahmedrony.salah"; then
+              echo "APK package does not match expected applicationId io.github.towkirahmedrony.salah:" >&2
+              echo "$BADGING" >&2
+              exit 1
+            fi
+            sha256sum "$FINAL_APK" > "$FINAL_APK.sha256"
+            echo "Renamed to $FINAL_APK"
+            cat "$FINAL_APK.sha256"
+          done
 
       - name: Upload the Salah release APK artifact
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: Salah-${{ steps.version.outputs.version }}-release
-          path: ${{ steps.version.outputs.apk_filename }}
+          path: |
+            Salah-${{ steps.version.outputs.version }}-arm64-v8a-release.apk
+            Salah-${{ steps.version.outputs.version }}-arm64-v8a-release.apk.sha256
+            Salah-${{ steps.version.outputs.version }}-armeabi-v7a-release.apk
+            Salah-${{ steps.version.outputs.version }}-armeabi-v7a-release.apk.sha256
           retention-days: 90
           if-no-files-found: error
 
@@ -242,19 +252,26 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           VERSION: ${{ steps.version.outputs.version }}
-          APK_FILENAME: ${{ steps.version.outputs.apk_filename }}
         run: |
           set -euo pipefail
-          if [ ! -f "$APK_FILENAME" ]; then
-            echo "APK not found for release: $APK_FILENAME" >&2
-            exit 1
-          fi
+          FILES=(
+            "Salah-${VERSION}-arm64-v8a-release.apk"
+            "Salah-${VERSION}-arm64-v8a-release.apk.sha256"
+            "Salah-${VERSION}-armeabi-v7a-release.apk"
+            "Salah-${VERSION}-armeabi-v7a-release.apk.sha256"
+          )
+          for f in "${FILES[@]}"; do
+            if [ ! -f "$f" ]; then
+              echo "Release file not found: $f" >&2
+              exit 1
+            fi
+          done
           if gh release view "$VERSION" >/dev/null 2>&1; then
-            gh release upload "$VERSION" "$APK_FILENAME" "$APK_FILENAME.sha256" --clobber
+            gh release upload "$VERSION" "${FILES[@]}" --clobber
           else
-            gh release create "$VERSION" "$APK_FILENAME" "$APK_FILENAME.sha256" --title "Salah $VERSION" --generate-notes
+            gh release create "$VERSION" "${FILES[@]}" --title "Salah $VERSION" --generate-notes
           fi
-          echo "GitHub Release $VERSION created or updated with $APK_FILENAME"
+          echo "GitHub Release $VERSION created or updated with the arm64-v8a and armeabi-v7a APKs"
 
       - name: Remove the temporary keystore
         if: always()
@@ -269,14 +286,15 @@ jobs:
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
           COMMIT_SHA: ${{ github.sha }}
           VERSION: ${{ steps.version.outputs.version }}
-          APK_FILENAME: ${{ steps.version.outputs.apk_filename }}
         run: |
           {
-            echo "## Salah release APK"
+            echo "## Salah release APKs"
             echo ""
             echo "- Version: \`$VERSION\`"
             echo "- Commit: \`$COMMIT_SHA\`"
             echo "- Run: $RUN_URL"
             echo "- Artifact: \`Salah-\${VERSION}-release\` (90 day retention)"
-            echo "- File: \`$APK_FILENAME\`"
+            echo "- Files:"
+            echo "  - \`Salah-\${VERSION}-arm64-v8a-release.apk\` (64-bit ARM phones)"
+            echo "  - \`Salah-\${VERSION}-armeabi-v7a-release.apk\` (32-bit ARM phones)"
           } >> "$GITHUB_STEP_SUMMARY"
