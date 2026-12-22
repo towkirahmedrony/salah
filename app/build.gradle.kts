@@ -7,29 +7,7 @@ plugins {
     alias(libs.plugins.ksp)
 }
 
-// Salah's Supabase client configuration.
-//
-// These two values are NON-SECRET by design: the Supabase project URL and the publishable/anon client key.
-// Both are meant to be embedded in a client, and both are constrained by the row-level security the schema
-// defines. A privileged key (service_role, secret, or the database password) must NEVER be placed here: it
-// would bypass every policy and hand a client the ability to publish datasets, prayer configurations or
-// reference prices. See docs/SUPABASE_SETUP.md.
-//
-// The default below is the Salah project itself, so a plain `./gradlew assembleDebug` — locally or on a
-// GitHub Actions runner — produces a build that is configured for the same project. The two properties
-// remain the supported override, and the two environment variables are the mapping for a build environment
-// that supplies configuration through its environment instead of the command line:
-//
-//   1. Gradle property  `salah.supabase.url` / `salah.supabase.anonKey`
-//                       (`-P...`, an uncommitted `local.properties`, or `~/.gradle/gradle.properties`)
-//   2. Environment      `SALAH_SUPABASE_URL` / `SALAH_SUPABASE_ANON_KEY`
-//   3. The default below
-//
-// The environment names are Android-native on purpose. The web/admin panel's `NEXT_PUBLIC_SUPABASE_URL`
-// and `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` hold the same public pair, but they are deliberately NOT read
-// straight into the Android build: the values are mapped onto the two names above, so a Next.js variable
-// can never be consumed here as if it were an Android one. An empty or whitespace-only override falls back
-// to the next source, so a blank value can never produce a request to an invalid endpoint.
+// The app runs on bundled data only: no remote publication service is configured or compiled in.
 // Geoapify reverse-geocoding API key — optional and secret. Resolved at build time and
 // never hardcoded in Kotlin source or committed to version control: supplied via the
 // uncommitted root `local.properties` (`GEOAPIFY_API_KEY=...`, which is git-ignored), a

@@ -44,13 +44,16 @@ import io.github.towkirahmedrony.salah.core.domain.qibla.LocationProvider
 import io.github.towkirahmedrony.salah.core.domain.qibla.QiblaCalculator
 import io.github.towkirahmedrony.salah.core.domain.prohibited.ProhibitedRuleBook
 import io.github.towkirahmedrony.salah.core.domain.dataset.ActiveDatasetStore
-
+import io.github.towkirahmedrony.salah.core.domain.dataset.remote.DatasetRemoteConfig
+import io.github.towkirahmedrony.salah.core.domain.dataset.remote.RemoteDatasetSource
+import io.github.towkirahmedrony.salah.core.domain.dataset.remote.RemoteFetch
 import io.github.towkirahmedrony.salah.core.domain.dataset.sync.DatasetSyncStateStore
 import io.github.towkirahmedrony.salah.core.domain.dataset.sync.DatasetSynchronizer
 import io.github.towkirahmedrony.salah.core.domain.dataset.sync.SyncThrottlePolicy
 import io.github.towkirahmedrony.salah.core.domain.metalprice.LoadPublishedReferencePrices
 import io.github.towkirahmedrony.salah.core.domain.metalprice.MetalPriceCache
 import io.github.towkirahmedrony.salah.core.domain.metalprice.MetalPriceFreshnessPolicy
+import io.github.towkirahmedrony.salah.core.domain.metalprice.MetalPriceRepository
 import io.github.towkirahmedrony.salah.core.domain.mosque.MosqueCache
 import io.github.towkirahmedrony.salah.core.domain.mosque.MosqueRepository
 import io.github.towkirahmedrony.salah.core.domain.mosque.MosqueSearchConfig
@@ -81,7 +84,6 @@ import io.github.towkirahmedrony.salah.data.dataset.remote.HttpTransport
 import io.github.towkirahmedrony.salah.data.dataset.remote.UrlConnectionHttpTransport
 import io.github.towkirahmedrony.salah.data.dataset.sync.FileDatasetSyncStateStore
 import io.github.towkirahmedrony.salah.data.location.AssetBangladeshAreaCatalog
-import io.github.towkirahmedrony.salah.data.metalprice.FileMetalPriceCache
 import io.github.towkirahmedrony.salah.data.metalprice.FileMetalPriceCache
 import io.github.towkirahmedrony.salah.data.mosque.DefaultMosqueRepository
 import io.github.towkirahmedrony.salah.data.mosque.GeoapifyMosqueSource
@@ -273,9 +275,18 @@ val salahModules = module {
     // Connectivity as a flow, for the mosque finder's recovery. The observer is registered only while
     // the screen collects it, so no process-wide connectivity listener is left running.
     single<NetworkMonitor> { AndroidNetworkMonitor(androidContext()) }
-    // Remote dataset source: when unconfigured the repository reports "not configured"
-    // and never reaches the network; callers must treat "" as "no remote publication".
-    single<RemoteDatasetSource> { UrlConnectionHttpTransport() }
+    // The one HTTP transport the app uses for optional network features (Geoapify mosque search).
+    single<HttpTransport> { UrlConnectionHttpTransport() }
+    // Remote dataset source: the app runs on bundled data only, so this source is inert. With an empty
+    // configuration the synchroniser reports "not configured" and never calls it; if it ever did, it
+    // answers NotFound rather than making a request.
+    single<RemoteDatasetSource> {
+        object : RemoteDatasetSource {
+            override suspend fun fetchManifest(datasetId: String): RemoteFetch<String> = RemoteFetch.NotFound
+            override suspend fun fetchPayload(objectPath: String, maxBytes: Long): RemoteFetch<ByteArray> =
+                RemoteFetch.NotFound
+        }
+    }
     single<DatasetSyncStateStore> {
         FileDatasetSyncStateStore(
             file = File(androidContext().filesDir, DATASET_SYNC_STATE_FILE),
@@ -310,9 +321,15 @@ val salahModules = module {
             anonKey = "",
         )
     }
-    // Remote prayer config source: when unconfigured the repository reports "not configured"
-    // and never reaches the network; callers must treat the effective config as bundled default.
-    single { PrayerConfigApplier(resolver = get(), userPreferences = get(), store = get<ActivePrayerConfigStore>(), locations = get(), logger = get()) }
+    // Remote prayer config source: the app runs on bundled data only, so this source is inert. With an
+    // empty configuration the synchroniser reports "not configured" and never calls it; if it ever did,
+    // it answers NotFound rather than making a request.
+    single<RemotePrayerConfigSource> {
+        object : RemotePrayerConfigSource {
+            override suspend fun fetchManifest(): RemoteFetch<String> = RemoteFetch.NotFound
+            override suspend fun fetchContent(revisionId: String): RemoteFetch<String> = RemoteFetch.NotFound
+        }
+    }
     single<ActivePrayerConfigStore> {
         FilePrayerConfigStore(
             root = File(androidContext().filesDir, APPLIED_PRAYER_CONFIG_DIRECTORY),
@@ -378,15 +395,7 @@ val salahModules = module {
     single { TasbihUiStateFactory(formatting = get()) }
 
     // Published reference prices ----------------------------------------------
-    // With no Supabase configuration the app runs entirely on its bundled data.
-    // MetalPriceRemoteConfig.isConfigured will return false, and the repository will
-    // report "not configured" without touching the network; manual entry remains available.
-    single {
-        MetalPriceRemoteConfig(
-            baseUrl = "",
-            anonKey = "",
-        )
-    }
+    // The app runs on bundled data only; no remote price service is configured.
     // The last validated set survives process death and device restart, so the Zakat screen can offer a
     // published rate with no connection. It is one file, replaced atomically, and it contains no user data.
     single<MetalPriceCache> {

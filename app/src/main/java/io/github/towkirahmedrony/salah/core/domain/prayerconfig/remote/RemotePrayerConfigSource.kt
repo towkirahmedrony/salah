@@ -1,39 +1,65 @@
 package io.github.towkirahmedrony.salah.core.domain.prayerconfig.remote
 
+import io.github.towkirahmedrony.salah.core.domain.dataset.remote.RemoteFetch
+
 /**
- * The remote prayer configuration source, as a port.
+ * The remote prayer-configuration publication source, as a port.
  *
- * [baseUrl] is the Supabase project URL and [anonKey] is the publishable/anon client key. Neither is a
- * secret in the sense a service-role key is: both are designed to be embedded in a client and are
- * constrained by row-level security. **No privileged key belongs here** — a `service_role` key, secret
- * key or database password in the app would bypass every policy this design relies on. See
- * `docs/DATABASE-SCHEMA.md`.
+ * Two operations, both "fetch a small text response from the configured publication": read the
+ * current-publication manifest for the configuration slot, and read one revision's payload. Nothing above
+ * this port knows about HTTP verbs, headers or JSON — which is what lets the synchroniser be tested
+ * against a fake that returns a manifest and a payload without a server.
  *
- * `isConfigured` is the guard the whole feature hangs off: an empty configuration is a normal state (a build
- * that supplies none, or a test constructing this type with its own defaults), and every code path treats it
- * as "do nothing, keep working offline" rather than as an error. The app must open and function with no
- * remote configuration at all, so the class defaults stay blank even though the shipped build supplies the
- * project's own public endpoint and publishable key through `BuildConfig`.
- *
- * A blank or malformed value makes every prayer-config read decline to attempt a request rather than letting
- * one of them build a URL that cannot resolve.
+ * It reuses [io.github.towkirahmedrony.salah.core.domain.dataset.remote.RemoteFetch] rather than defining a
+ * second result type, so the dataset path and the prayer-configuration path report network outcomes in the
+ * same vocabulary.
  */
 interface RemotePrayerConfigSource {
 
     /**
-     * True when enough is configured to attempt a fetch.
+     * Fetches the current-publication manifest for the configured configuration slot.
+     *
+     * The body is returned as raw text; parsing belongs to
+     * [io.github.towkirahmedrony.salah.core.domain.prayerconfig.PrayerConfigurationParser] so the parser and
+     * its tests do not depend on any transport.
      */
-    val isConfigured: Boolean
-        get() = baseUrl.isNotBlank() && anonKey.isNotBlank()
+    suspend fun fetchManifest(): RemoteFetch<String>
 
     /**
-     * Offers [snapshot] for activation.
+     * Fetches the payload text for the revision named [revisionId].
      *
-     * The store enforces the revision rules itself — a reused revision id with different content, or a
-     * revision that is not newer than the accepted one, is refused here as well as in the synchroniser, so
-     * the rule holds even if a caller forgets it. The caller is expected to have already verified the
-     * downloaded payload against the published checksum; the store independently checksums the snapshot it
-     * persists so a corrupted read is detected later.
+     * Fetched only when the manifest names a revision other than the one already accepted, so an unchanged
+     * publication costs one small manifest request and no payload.
      */
-    suspend fun active(snapshot: PrayerConfigurationSnapshot): PrayerConfigActivationResult
+    suspend fun fetchContent(revisionId: String): RemoteFetch<String>
+}
+
+/**
+ * The non-secret prayer-configuration remote configuration.
+ *
+ * [baseUrl] and [anonKey] were the remote publication endpoint and its public client key. The app now runs
+ * on bundled data only, so both defaults are blank and [isConfigured] is false: every code path treats it as
+ * "do nothing, keep working offline". **No privileged key ever belongs here.** [configurationId] names the
+ * publication slot.
+ */
+data class PrayerConfigRemoteConfig(
+    val baseUrl: String = "",
+    val anonKey: String = "",
+    val configurationId: String = DEFAULT_CONFIGURATION_ID,
+    val requestTimeoutMillis: Long = DEFAULT_TIMEOUT_MILLIS,
+) {
+
+    /** True when enough is configured to attempt a fetch. */
+    val isConfigured: Boolean
+        get() = baseUrl.isNotBlank() &&
+            anonKey.isNotBlank() &&
+            configurationId.isNotBlank()
+
+    companion object {
+        /** The single slot this phase publishes. */
+        const val DEFAULT_CONFIGURATION_ID: String = "bd_prayer"
+
+        /** Ten seconds, applied to both connect and read, matching the dataset source. */
+        const val DEFAULT_TIMEOUT_MILLIS: Long = 10_000
+    }
 }

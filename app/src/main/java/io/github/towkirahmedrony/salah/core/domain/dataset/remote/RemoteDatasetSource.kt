@@ -106,6 +106,7 @@ data class DatasetRemoteConfig(
 
     /** How long a single request may take, in milliseconds. */
     val requestTimeoutMillis: Long = DEFAULT_TIMEOUT_MILLIS,
+) {
 
     /** True when enough is configured to attempt a fetch. */
     val isConfigured: Boolean
