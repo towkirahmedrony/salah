@@ -95,9 +95,8 @@ interface RemoteDatasetSource {
  * remote configuration at all, so the class defaults stay blank even though the shipped build supplies the
  * project's own public endpoint and publishable key through `BuildConfig`.
  *
- * The URL and key are judged by [SupabaseConfiguration], the one definition of "configured" shared with the
- * prayer-configuration and published-price slots, so a blank or malformed value makes *every* remote read
- * decline to attempt a request rather than letting one of them build a URL that cannot resolve.
+ * A blank or malformed value makes every remote read decline to attempt a request rather than letting
+ * one of them build a URL that cannot resolve.
  */
 data class DatasetRemoteConfig(
     val baseUrl: String = "",
@@ -107,12 +106,10 @@ data class DatasetRemoteConfig(
 
     /** How long a single request may take, in milliseconds. */
     val requestTimeoutMillis: Long = DEFAULT_TIMEOUT_MILLIS,
-) {
 
     /** True when enough is configured to attempt a fetch. */
     val isConfigured: Boolean
-        get() = SupabaseConfiguration.isValidBaseUrl(baseUrl) &&
-            SupabaseConfiguration.isValidClientKey(anonKey) &&
+        get() = baseUrl.isNotBlank() && anonKey.isNotBlank() &&
             bucket.isNotBlank() &&
             datasetId.isNotBlank()
 

@@ -1,65 +1,45 @@
 package io.github.towkirahmedrony.salah.core.domain.metalprice
 
-import io.github.towkirahmedrony.salah.core.domain.dataset.remote.RemoteFetch
-import io.github.towkirahmedrony.salah.core.domain.dataset.remote.SupabaseConfiguration
-
 /**
- * The published reference-price source, as a port.
+ * The remote published-price source, as a port.
  *
- * One operation, and it is read-only by construction: it asks for the published-price rows and returns the
- * response body as text. There is no write method, no parameter for a user's holding, and no way for a caller
- * to send anything but the query itself — which is what makes "the app never uploads a Zakat input" a property
- * of the type rather than a promise.
+ * [baseUrl] is the Supabase project URL and [anonKey] is the publishable/anon client key. Neither is a
+ * secret in the sense a service-role key is: both are designed to be embedded in a client and are
+ * constrained by row-level security. **No privileged key belongs here** — a `service_role` key, secret
+ * key or database password in the app would bypass every policy this design relies on. See
+ * `docs/DATABASE-SCHEMA.md`.
  *
- * The body is returned unparsed so that [MetalPriceParser] — and its tests — depend on no transport.
+ * `isConfigured` is the guard the whole feature hangs off: an empty configuration is a normal state (a build
+ * that supplies none, or a test constructing this type with its own defaults), and every code path treats it
+ * as "do nothing, keep working offline" rather than as an error. The app must open and function with no
+ * remote configuration at all, so the class defaults stay blank even though the shipped build supplies the
+ * project's own public endpoint and publishable key through `BuildConfig`.
+ *
+ * A blank or malformed value makes every price read decline to attempt a request rather than letting
+ * one of them build a URL that cannot resolve.
  */
 interface RemoteMetalPriceSource {
 
     /**
-     * Fetches the published reference-price rows.
-     *
-     * The request must not contact the upstream market-price provider, and must not include any value a user
-     * entered: it is one filtered read of records an administrator has already published.
+     * True when enough is configured to attempt a fetch.
      */
-    suspend fun fetchPublishedRows(): RemoteFetch<String>
-}
-
-/**
- * The non-secret published-price configuration.
- *
- * [baseUrl] and [anonKey] are the same Supabase project URL and publishable/anon client key the rest of the
- * app already uses; **no privileged key belongs here**. A `service_role` or secret key in the app would
- * bypass the row-level security that decides which records a client may read, and the app must never carry
- * one.
- *
- * `isConfigured` is the guard the feature hangs off: an unconfigured build is a normal state, treated as
- * "no published price, keep manual entry" rather than as an error. The app opens and calculates with no
- * remote configuration at all. The URL and key are judged by [SupabaseConfiguration] — the same rule the
- * dataset and prayer-configuration slots use — so a malformed endpoint can never reach a request here while
- * being refused everywhere else.
- */
-data class MetalPriceRemoteConfig(
-    val baseUrl: String = "",
-    val anonKey: String = "",
-
-    /** The published-price table (or view) the query reads. */
-    val table: String = DEFAULT_TABLE,
-
-    /** How long a single request may take, in milliseconds. */
-    val requestTimeoutMillis: Long = DEFAULT_TIMEOUT_MILLIS,
-) {
-
-    /** True when enough is configured to attempt a read. */
     val isConfigured: Boolean
-        get() = SupabaseConfiguration.isValidBaseUrl(baseUrl) &&
-            SupabaseConfiguration.isValidClientKey(anonKey) &&
-            table.isNotBlank()
+        get() = baseUrl.isNotBlank() && anonKey.isNotBlank()
 
-    companion object {
-        /** The published-price table named by the integration contract. */
-        const val DEFAULT_TABLE: String = "metal_prices"
+    /**
+     * Fetches the currently published reference prices, refreshing the local cache when the service answers.
+     *
+     * Never throws for a remote failure. When the refresh cannot be used, the last validated cached set is
+     * returned and [ReferencePrices.refreshFailure] says why it is being shown instead of a fresh one.
+     */
+    suspend fun publishedReferencePrices(): ReferencePrices
 
-        /** Ten seconds, applied to both connect and read — the same budget the other remote reads use. */
-        const val DEFAULT_TIMEOUT_MILLIS: Long = 10_000
-    }
+    /**
+     * The last validated set stored on this device, without a request.
+     *
+     * Performs no request, so the screen can show a saved rate immediately — before, and independently of, any
+     * refresh. The default is `null` so a repository with no storage (and every test fake) needs no change; it
+     * is not a statement that caching is optional in the shipping implementation.
+     */
+    suspend fun cachedReferencePrices(): ReferencePrices? = null
 }

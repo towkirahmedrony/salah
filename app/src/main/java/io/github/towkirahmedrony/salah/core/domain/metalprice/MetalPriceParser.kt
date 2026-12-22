@@ -46,7 +46,7 @@ sealed interface MetalPriceReadResult {
      *
      * [prices] are the rows that are published, verified and usable. A caller must still decide *which*
      * metal's rate it is looking for and whether the result is unambiguous; that is
-     * [SupabaseMetalPriceRepository]'s job, because a duplication is a property of the whole result rather
+     * the repository's job, because a duplication is a property of the whole result rather
      * than of one row.
      */
     data class Parsed(
@@ -79,7 +79,7 @@ sealed interface MetalPriceReadResult {
  * ## What is enforced here, and what is not
  *
  * This reader decides whether a row *is a price at all*. It does not decide whether two rows conflict, and it
- * does not choose between them — see [SupabaseMetalPriceRepository].
+ * does not choose between them — see the repository.
  */
 object MetalPriceParser {
 

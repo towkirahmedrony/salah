@@ -44,17 +44,13 @@ import io.github.towkirahmedrony.salah.core.domain.qibla.LocationProvider
 import io.github.towkirahmedrony.salah.core.domain.qibla.QiblaCalculator
 import io.github.towkirahmedrony.salah.core.domain.prohibited.ProhibitedRuleBook
 import io.github.towkirahmedrony.salah.core.domain.dataset.ActiveDatasetStore
-import io.github.towkirahmedrony.salah.core.domain.dataset.remote.DatasetRemoteConfig
-import io.github.towkirahmedrony.salah.core.domain.dataset.remote.RemoteDatasetSource
+
 import io.github.towkirahmedrony.salah.core.domain.dataset.sync.DatasetSyncStateStore
 import io.github.towkirahmedrony.salah.core.domain.dataset.sync.DatasetSynchronizer
 import io.github.towkirahmedrony.salah.core.domain.dataset.sync.SyncThrottlePolicy
 import io.github.towkirahmedrony.salah.core.domain.metalprice.LoadPublishedReferencePrices
 import io.github.towkirahmedrony.salah.core.domain.metalprice.MetalPriceCache
 import io.github.towkirahmedrony.salah.core.domain.metalprice.MetalPriceFreshnessPolicy
-import io.github.towkirahmedrony.salah.core.domain.metalprice.MetalPriceRemoteConfig
-import io.github.towkirahmedrony.salah.core.domain.metalprice.MetalPriceRepository
-import io.github.towkirahmedrony.salah.core.domain.metalprice.RemoteMetalPriceSource
 import io.github.towkirahmedrony.salah.core.domain.mosque.MosqueCache
 import io.github.towkirahmedrony.salah.core.domain.mosque.MosqueRepository
 import io.github.towkirahmedrony.salah.core.domain.mosque.MosqueSearchConfig
@@ -82,13 +78,11 @@ import io.github.towkirahmedrony.salah.core.domain.startup.StartupSnapshot
 import io.github.towkirahmedrony.salah.data.calendar.DeviceClockCalendarRepository
 import io.github.towkirahmedrony.salah.data.dataset.LocalDatasetStore
 import io.github.towkirahmedrony.salah.data.dataset.remote.HttpTransport
-import io.github.towkirahmedrony.salah.data.dataset.remote.SupabaseRemoteDatasetSource
 import io.github.towkirahmedrony.salah.data.dataset.remote.UrlConnectionHttpTransport
 import io.github.towkirahmedrony.salah.data.dataset.sync.FileDatasetSyncStateStore
 import io.github.towkirahmedrony.salah.data.location.AssetBangladeshAreaCatalog
 import io.github.towkirahmedrony.salah.data.metalprice.FileMetalPriceCache
-import io.github.towkirahmedrony.salah.data.metalprice.SupabaseMetalPriceRepository
-import io.github.towkirahmedrony.salah.data.metalprice.SupabaseRemoteMetalPriceSource
+import io.github.towkirahmedrony.salah.data.metalprice.FileMetalPriceCache
 import io.github.towkirahmedrony.salah.data.mosque.DefaultMosqueRepository
 import io.github.towkirahmedrony.salah.data.mosque.GeoapifyMosqueSource
 import io.github.towkirahmedrony.salah.data.mosque.MosqueDao
@@ -120,7 +114,6 @@ import io.github.towkirahmedrony.salah.core.domain.widget.PrayerWidgetStateResol
 import io.github.towkirahmedrony.salah.widget.PrayerWidgetRefreshScheduler
 import io.github.towkirahmedrony.salah.widget.PrayerWidgetUpdater
 import io.github.towkirahmedrony.salah.data.prayerconfig.FilePrayerConfigStore
-import io.github.towkirahmedrony.salah.data.prayerconfig.remote.SupabaseRemotePrayerConfigSource
 import io.github.towkirahmedrony.salah.data.prayerconfig.sync.FilePrayerConfigSyncStateStore
 import io.github.towkirahmedrony.salah.data.prohibited.RuleBookProhibitedPeriodsRepository
 import io.github.towkirahmedrony.salah.data.tasbih.DataStoreTasbihRepository
@@ -265,27 +258,24 @@ val salahModules = module {
     single<ActiveDatasetStore> { get<LocalDatasetStore>() }
 
     // Remote dataset publication ---------------------------------------------
-    // Supabase is the publication source for the remotely managed data; this phase wires the location
-    // dataset, the prayer configuration and the published reference prices. All three are built from the
-    // *same* two compiled values (see app/build.gradle.kts): there is exactly one endpoint and one
-    // publishable key in the app, and no second source of truth for either. They are still blank-safe — a
-    // build that supplied neither leaves every gate reporting "not configured" and nothing reaches the
-    // network — and they are now shape-checked too, so a malformed endpoint is refused here rather than
-    // built into a request. No privileged key is ever placed here.
+    // With no Supabase configuration the app runs entirely on its bundled data.
+    // DatasetRemoteConfig.isConfigured will return false, and the synchroniser will
+    // report "not configured" without touching the network.
     single {
         DatasetRemoteConfig(
-            baseUrl = BuildConfig.SALAH_SUPABASE_URL,
-            anonKey = BuildConfig.SALAH_SUPABASE_ANON_KEY,
+            baseUrl = "",
+            anonKey = "",
         )
     }
-    single<HttpTransport> { UrlConnectionHttpTransport() }
     // The cheap "is there obviously no network?" hint the two synchronisers consult before a request. It is
     // a single synchronous lookup, not a registered callback, so no continuous connectivity observer runs.
     single<NetworkStatusProvider> { AndroidNetworkStatusProvider(androidContext()) }
     // Connectivity as a flow, for the mosque finder's recovery. The observer is registered only while
     // the screen collects it, so no process-wide connectivity listener is left running.
     single<NetworkMonitor> { AndroidNetworkMonitor(androidContext()) }
-    single<RemoteDatasetSource> { SupabaseRemoteDatasetSource(transport = get(), config = get()) }
+    // Remote dataset source: when unconfigured the repository reports "not configured"
+    // and never reaches the network; callers must treat "" as "no remote publication".
+    single<RemoteDatasetSource> { UrlConnectionHttpTransport() }
     single<DatasetSyncStateStore> {
         FileDatasetSyncStateStore(
             file = File(androidContext().filesDir, DATASET_SYNC_STATE_FILE),
@@ -311,19 +301,18 @@ val salahModules = module {
     }
 
     // Remote prayer-configuration publication --------------------------------
-    // The same non-secret Supabase project and publishable key as the dataset source (the same two
-    // BuildConfig fields), the same configuration rule, and the same HttpTransport: this adds a second
-    // published slot, not a second networking client and not a second credential. With the values
-    // supplied, PrayerConfigRemoteConfig.isConfigured is true and the throttled check runs off the main
-    // thread; with them blank or malformed it is false and the synchroniser reports "not configured"
-    // without touching the network.
+    // With no Supabase configuration the app runs entirely on its bundled data.
+    // PrayerConfigRemoteConfig.isConfigured will return false, and the synchroniser will
+    // report "not configured" without touching the network.
     single {
         PrayerConfigRemoteConfig(
-            baseUrl = BuildConfig.SALAH_SUPABASE_URL,
-            anonKey = BuildConfig.SALAH_SUPABASE_ANON_KEY,
+            baseUrl = "",
+            anonKey = "",
         )
     }
-    single<RemotePrayerConfigSource> { SupabaseRemotePrayerConfigSource(transport = get(), config = get()) }
+    // Remote prayer config source: when unconfigured the repository reports "not configured"
+    // and never reaches the network; callers must treat the effective config as bundled default.
+    single { PrayerConfigApplier(resolver = get(), userPreferences = get(), store = get<ActivePrayerConfigStore>(), locations = get(), logger = get()) }
     single<ActivePrayerConfigStore> {
         FilePrayerConfigStore(
             root = File(androidContext().filesDir, APPLIED_PRAYER_CONFIG_DIRECTORY),
@@ -389,39 +378,24 @@ val salahModules = module {
     single { TasbihUiStateFactory(formatting = get()) }
 
     // Published reference prices ----------------------------------------------
-    // The same non-secret Supabase project and publishable key the app's other remote reads use (the same
-    // two BuildConfig fields), the same configuration rule, and the same HttpTransport: this adds one read
-    // of already-published records, not a second networking client and not a second credential. No
-    // privileged key is placed here, and the app never contacts the upstream market-price provider — an
-    // administrator workflow reads the provider, reviews it and publishes the records, which is outside
-    // this app.
-    //
-    // With the values supplied, MetalPriceRemoteConfig.isConfigured is true and the read is a request the
-    // Zakat screen survives failing; with them blank or malformed the repository answers "not configured"
-    // without touching the network, and manual price entry is unaffected either way. See
-    // docs/ZAKAT_METHODOLOGY.md §8.5.
+    // With no Supabase configuration the app runs entirely on its bundled data.
+    // MetalPriceRemoteConfig.isConfigured will return false, and the repository will
+    // report "not configured" without touching the network; manual entry remains available.
     single {
         MetalPriceRemoteConfig(
-            baseUrl = BuildConfig.SALAH_SUPABASE_URL,
-            anonKey = BuildConfig.SALAH_SUPABASE_ANON_KEY,
+            baseUrl = "",
+            anonKey = "",
         )
     }
-    single<RemoteMetalPriceSource> { SupabaseRemoteMetalPriceSource(transport = get(), config = get()) }
     // The last validated set survives process death and device restart, so the Zakat screen can offer a
     // published rate with no connection. It is one file, replaced atomically, and it contains no user data.
     single<MetalPriceCache> {
         FileMetalPriceCache(root = File(androidContext().filesDir, METAL_PRICE_CACHE_DIRECTORY))
     }
     single { MetalPriceFreshnessPolicy() }
-    single<MetalPriceRepository> {
-        SupabaseMetalPriceRepository(
-            source = get(),
-            config = get(),
-            cache = get(),
-            clock = get(),
-            freshnessPolicy = get(),
-        )
-    }
+    // When no remote price service is configured the repository reports UNCONFIGURED and never reaches
+    // the network; the Zakat screen falls back to manual entry.
+    single<MetalPriceRepository> { MetalPriceRepository.UNCONFIGURED }
     single { LoadPublishedReferencePrices(repository = get()) }
 
     // Mosque finder -----------------------------------------------------------
